@@ -11,6 +11,7 @@ import { useWorkflowDocumentScopes } from './workflowDocument/useWorkflowDocumen
 import { useWorkflowDocumentSettings } from './workflowDocument/useWorkflowDocumentSettings';
 import { useWorkflowDocumentTags } from './workflowDocument/useWorkflowDocumentTags';
 import { useWorkflowDocumentTimestamps } from './workflowDocument/useWorkflowDocumentTimestamps';
+import { useWorkflowDocumentParentFolder } from './workflowDocument/useWorkflowDocumentParentFolder';
 
 export {
 	getPinDataSize,
@@ -61,6 +62,7 @@ export function useWorkflowDocumentStore(id: WorkflowDocumentId) {
 		const workflowDocumentScopes = useWorkflowDocumentScopes();
 		const workflowDocumentTimestamps = useWorkflowDocumentTimestamps();
 		const workflowDocumentSettings = useWorkflowDocumentSettings();
+		const workflowDocumentParentFolder = useWorkflowDocumentParentFolder();
 
 		return {
 			workflowId,
@@ -74,6 +76,7 @@ export function useWorkflowDocumentStore(id: WorkflowDocumentId) {
 			...workflowDocumentPinData,
 			...workflowDocumentScopes,
 			...workflowDocumentTimestamps,
+			...workflowDocumentParentFolder,
 		};
 	})();
 }
