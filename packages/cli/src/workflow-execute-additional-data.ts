@@ -497,7 +497,7 @@ export async function getBase({
 
 			return executionData?.data;
 		},
-		externalSecretsProxy: Container.get(ExternalSecretsProxy),
+		externalSecrets: { externalSecretsProxy: Container.get(ExternalSecretsProxy) },
 		async startRunnerTask(
 			additionalData: IWorkflowExecuteAdditionalData,
 			jobType: string,

@@ -6,7 +6,11 @@ import type { ExternalSecretsProxy } from './external-secrets-proxy';
 declare module 'n8n-workflow' {
 	interface IWorkflowExecuteAdditionalData {
 		hooks?: ExecutionLifecycleHooks;
-		externalSecretsProxy: ExternalSecretsProxy;
+		externalSecrets: {
+			externalSecretsProxy: ExternalSecretsProxy;
+			providerKeysAccessibleByCredential?: Set<string>;
+		};
+
 		'data-table'?: { dataTableProxyProvider: DataTableProxyProvider };
 		// Project ID is currently only added on the additionalData if the user
 		// has data table listing permission for that project. We should consider
