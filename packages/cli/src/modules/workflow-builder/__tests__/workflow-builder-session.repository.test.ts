@@ -1,4 +1,5 @@
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
+import { QueryFailedError } from '@n8n/typeorm';
 import { mockClear } from 'jest-mock-extended';
 
 import { mockEntityManager } from '@test/mocking';
@@ -29,7 +30,8 @@ describe('WorkflowBuilderSessionRepository', () => {
 
 	beforeEach(() => {
 		mockClear(entityManager.findOne);
-		mockClear(entityManager.upsert);
+		mockClear(entityManager.update);
+		mockClear(entityManager.insert);
 		mockClear(entityManager.delete);
 
 		// Create repository with mocked data source
@@ -134,9 +136,9 @@ describe('WorkflowBuilderSessionRepository', () => {
 	describe('saveSession', () => {
 		const validThreadId = 'workflow-wf123-user-user456';
 
-		it('should upsert session with serialized messages', async () => {
+		it('should update existing session with serialized messages', async () => {
 			const messages = [new HumanMessage('Hello'), new AIMessage('Hi there!')];
-			entityManager.upsert.mockResolvedValueOnce(undefined as never);
+			entityManager.update.mockResolvedValueOnce({ affected: 1 } as never);
 
 			await repository.saveSession(validThreadId, {
 				messages,
@@ -144,32 +146,81 @@ describe('WorkflowBuilderSessionRepository', () => {
 				updatedAt: new Date(),
 			});
 
-			expect(entityManager.upsert).toHaveBeenCalledWith(
+			expect(entityManager.update).toHaveBeenCalledWith(
 				WorkflowBuilderSession,
+				{ workflowId: 'wf123', userId: 'user456' },
 				{
-					workflowId: 'wf123',
-					userId: 'user456',
-					messages: expect.any(Array), // Serialized messages
+					messages: expect.any(Array),
 					previousSummary: 'Summary',
 				},
-				['workflowId', 'userId'],
 			);
+			expect(entityManager.insert).not.toHaveBeenCalled();
+		});
+
+		it('should insert new session when no existing row', async () => {
+			const messages = [new HumanMessage('Hello')];
+			entityManager.update.mockResolvedValueOnce({ affected: 0 } as never);
+			entityManager.insert.mockResolvedValueOnce(undefined as never);
+
+			await repository.saveSession(validThreadId, {
+				messages,
+				previousSummary: 'Summary',
+				updatedAt: new Date(),
+			});
+
+			expect(entityManager.insert).toHaveBeenCalledWith(WorkflowBuilderSession, {
+				id: expect.any(String),
+				workflowId: 'wf123',
+				userId: 'user456',
+				messages: expect.any(Array),
+				previousSummary: 'Summary',
+			});
+		});
+
+		it('should fall back to update on concurrent insert conflict', async () => {
+			entityManager.update.mockResolvedValueOnce({ affected: 0 } as never);
+			entityManager.insert.mockRejectedValueOnce(
+				new QueryFailedError('INSERT', [], new Error('unique constraint')),
+			);
+			entityManager.update.mockResolvedValueOnce({ affected: 1 } as never);
+
+			await repository.saveSession(validThreadId, {
+				messages: [],
+				previousSummary: 'Summary',
+				updatedAt: new Date(),
+			});
+
+			expect(entityManager.update).toHaveBeenCalledTimes(2);
+			expect(entityManager.insert).toHaveBeenCalledTimes(1);
+		});
+
+		it('should rethrow non-query errors from insert', async () => {
+			entityManager.update.mockResolvedValueOnce({ affected: 0 } as never);
+			entityManager.insert.mockRejectedValueOnce(new Error('connection lost'));
+
+			await expect(
+				repository.saveSession(validThreadId, {
+					messages: [],
+					previousSummary: 'Summary',
+					updatedAt: new Date(),
+				}),
+			).rejects.toThrow('connection lost');
 		});
 
 		it('should set previousSummary to null when undefined', async () => {
-			entityManager.upsert.mockResolvedValueOnce(undefined as never);
+			entityManager.update.mockResolvedValueOnce({ affected: 1 } as never);
 
 			await repository.saveSession(validThreadId, {
 				messages: [],
 				updatedAt: new Date(),
 			});
 
-			expect(entityManager.upsert).toHaveBeenCalledWith(
+			expect(entityManager.update).toHaveBeenCalledWith(
 				WorkflowBuilderSession,
+				{ workflowId: 'wf123', userId: 'user456' },
 				expect.objectContaining({
 					previousSummary: null,
 				}),
-				['workflowId', 'userId'],
 			);
 		});
 
