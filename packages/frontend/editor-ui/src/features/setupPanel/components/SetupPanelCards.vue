@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue';
 import { useWorkflowSetupState } from '@/features/setupPanel/composables/useWorkflowSetupState';
-import TriggerSetupCard from '@/features/setupPanel/components/cards/TriggerSetupCard.vue';
-import CredentialTypeSetupCard from '@/features/setupPanel/components/cards/CredentialTypeSetupCard.vue';
+import NodeSetupCard from '@/features/setupPanel/components/cards/NodeSetupCard.vue';
 import { N8nIcon, N8nText } from '@n8n/design-system';
 import { useI18n } from '@n8n/i18n';
 import { useWorkflowsStore } from '@/app/stores/workflows.store';
 import { useTelemetry } from '@/app/composables/useTelemetry';
 import type { SetupCardItem } from '@/features/setupPanel/setupPanel.types';
+import { useNodeTypesStore } from '@/app/stores/nodeTypes.store';
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
 
 const props = withDefaults(
@@ -22,6 +22,7 @@ const props = withDefaults(
 const i18n = useI18n();
 const telemetry = useTelemetry();
 const workflowsStore = useWorkflowsStore();
+const nodeTypesStore = useNodeTypesStore();
 const workflowDocumentStore = injectWorkflowDocumentStore();
 const { setupCards, isAllComplete, setCredential, unsetCredential, firstTriggerName } =
 	useWorkflowSetupState();
@@ -35,15 +36,16 @@ watch(isAllComplete, (allComplete) => {
 	}
 });
 
-const onCredentialSelected = (
-	payload: { credentialType: string; credentialId: string },
-	sourceNodeName?: string,
-) => {
-	setCredential(payload.credentialType, payload.credentialId, sourceNodeName);
+const onCredentialSelected = (payload: {
+	credentialType: string;
+	credentialId: string;
+	nodeName?: string;
+}) => {
+	setCredential(payload.credentialType, payload.credentialId, payload.nodeName);
 };
 
-const onCredentialDeselected = (credentialType: string, sourceNodeName?: string) => {
-	unsetCredential(credentialType, sourceNodeName);
+const onCredentialDeselected = (payload: { credentialType: string; nodeName?: string }) => {
+	unsetCredential(payload.credentialType, payload.nodeName);
 };
 
 const visibleCards = computed(() => {
@@ -52,24 +54,62 @@ const visibleCards = computed(() => {
 });
 
 const cardKey = (card: SetupCardItem): string => {
-	if (card.type === 'trigger') return `trigger-${card.state.node.id}`;
-	return `credential-${card.state.credentialType}-${card.state.nodes[0]?.name ?? ''}`;
+	return card.state.credentialType
+		? `${card.state.credentialType}-${card.state.node.id}`
+		: `${card.state.node.id}`;
 };
 
 // --- Expanded state management ---
 const expandedStates = reactive<Record<string, boolean>>({});
 const prevCompleteStates = new Map<string, boolean>();
+/** Cards that have non-resource-locator parameters (text inputs) — these should not be auto-collapsed */
+const cardsWithTextParameters = new Set<string>();
 let initialized = false;
 
 const isCardExpanded = (key: string): boolean => expandedStates[key] ?? false;
 
 const setCardExpanded = (key: string, value: boolean) => {
 	expandedStates[key] = value;
+
+	// When a text-parameter card is manually collapsed and is complete, auto-advance
+	if (!value) {
+		const cards = setupCards.value;
+		const cardIndex = cards.findIndex((c) => cardKey(c) === key);
+		const card = cards[cardIndex];
+		if (card?.state.isComplete && cardsWithTextParameters.has(key)) {
+			const nextUncompleted = cards.find((c, j) => j > cardIndex && !c.state.isComplete);
+			if (nextUncompleted) {
+				expandedStates[cardKey(nextUncompleted)] = true;
+			}
+		}
+	}
 };
 
 watch(
 	setupCards,
 	(cards) => {
+		// Track cards that have non-resource-locator parameters (persists even after issues resolve).
+		// RL-only cards can auto-collapse (selecting from a dropdown is a discrete action).
+		for (const card of cards) {
+			const key = cardKey(card);
+			if (cardsWithTextParameters.has(key)) continue;
+
+			const { node } = card.state;
+			const nodeType = nodeTypesStore.getNodeType(node.type, node.typeVersion);
+			if (!nodeType) continue;
+
+			const templateParamNames = card.state.templateParameterNames ?? [];
+			const issueParamNames = Object.keys(card.state.parameterIssues);
+			const allParamNames = new Set([...templateParamNames, ...issueParamNames]);
+
+			for (const prop of nodeType.properties) {
+				if (allParamNames.has(prop.name) && prop.type !== 'resourceLocator') {
+					cardsWithTextParameters.add(key);
+					break;
+				}
+			}
+		}
+
 		if (!initialized) {
 			// On first load, expand the first uncompleted card
 			const firstUncompleted = cards.find((c) => !c.state.isComplete);
@@ -78,13 +118,15 @@ watch(
 			}
 			initialized = true;
 		} else {
-			// When a card completes, collapse it and auto-expand the next uncompleted card
+			// When a card completes, collapse it and auto-expand the next uncompleted card.
+			// Skip auto-collapse for cards with text parameters — those require manual collapse.
+			// RL-only and credential-only cards auto-collapse on completion.
 			for (let i = 0; i < cards.length; i++) {
 				const card = cards[i];
 				const key = cardKey(card);
 				const wasComplete = prevCompleteStates.get(key) ?? false;
 
-				if (card.state.isComplete && !wasComplete) {
+				if (card.state.isComplete && !wasComplete && !cardsWithTextParameters.has(key)) {
 					expandedStates[key] = false;
 					const nextUncompleted = cards.find((c, j) => j > i && !c.state.isComplete);
 					if (nextUncompleted) {
@@ -127,23 +169,16 @@ watch(
 			</div>
 		</div>
 		<div v-else :class="$style['card-list']" data-test-id="setup-cards-list">
-			<template v-for="card in visibleCards" :key="cardKey(card)">
-				<TriggerSetupCard
-					v-if="card.type === 'trigger'"
-					:state="card.state"
-					:expanded="isCardExpanded(cardKey(card))"
-					@update:expanded="(val: boolean) => setCardExpanded(cardKey(card), val)"
-				/>
-				<CredentialTypeSetupCard
-					v-else
-					:state="card.state"
-					:first-trigger-name="firstTriggerName"
-					:expanded="isCardExpanded(cardKey(card))"
-					@update:expanded="(val: boolean) => setCardExpanded(cardKey(card), val)"
-					@credential-selected="onCredentialSelected"
-					@credential-deselected="onCredentialDeselected"
-				/>
-			</template>
+			<NodeSetupCard
+				v-for="card in visibleCards"
+				:key="cardKey(card)"
+				:state="card.state"
+				:first-trigger-name="firstTriggerName"
+				:expanded="isCardExpanded(cardKey(card))"
+				@update:expanded="(val: boolean) => setCardExpanded(cardKey(card), val)"
+				@credential-selected="onCredentialSelected"
+				@credential-deselected="onCredentialDeselected"
+			/>
 			<div
 				v-if="isAllComplete"
 				:class="$style['complete-message']"
