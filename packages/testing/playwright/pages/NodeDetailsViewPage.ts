@@ -739,9 +739,37 @@ export class NodeDetailsViewPage extends BasePage {
 	}
 
 	getParameterInputWithIssues(parameterPath: string) {
-		return this.page.locator(
-			`[data-test-id="parameter-input-field"][title*="${parameterPath}"][title*="has issues"]`,
+		const bracketToDotPath = parameterPath.replace(/\[(\d+)\]/g, '.$1');
+		const nestedPath = parameterPath.includes('.')
+			? parameterPath.split('.').slice(1).join('.')
+			: '';
+		const nestedBracketToDotPath = nestedPath.replace(/\[(\d+)\]/g, '.$1');
+		const parameterPaths = Array.from(
+			new Set(
+				[
+					parameterPath,
+					bracketToDotPath,
+					nestedPath,
+					nestedBracketToDotPath,
+				].filter((path) => path.length > 0),
+			),
 		);
+
+		// Prefer structural selectors first and keep tooltip matching as a
+		// fallback for NDV variants that do not expose test IDs for issues.
+		const selectors: string[] = [];
+		for (const path of parameterPaths) {
+			selectors.push(`[data-parameter-path="${path}"] [data-test-id="parameter-issues"]`);
+			selectors.push(`[data-parameter-path="${path}"][data-test-id="parameter-issues"]`);
+			selectors.push(`[data-parameter-path="${path}"].has-issues`);
+			selectors.push(`[data-parameter-path^="${path}."] [data-test-id="parameter-issues"]`);
+			selectors.push(`[data-parameter-path^="${path}."][data-test-id="parameter-issues"]`);
+			selectors.push(`[data-parameter-path^="${path}."].has-issues`);
+			selectors.push(`[data-test-id="parameter-input-field"][title*="${path}"][title*="has issues"]`);
+			selectors.push(`[title*="${path}"][title*="has issues"]`);
+		}
+
+		return this.page.locator(selectors.join(', ')).first();
 	}
 
 	getResourceLocator(paramName: string) {
